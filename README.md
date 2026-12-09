@@ -43,6 +43,13 @@ and the next available reset-credit expiry. Zero-contribution products and absen
 optional fields do not add rows. Local-session usage suggestions, account IDs and
 promotional/control fields are not displayed.
 
+Claude's precise percentage is preferred when provided; older rounded values
+remain supported. Fractional labels use one decimal, with `<0.1%` and `>99.9%`
+at the edges so only a true 100% claims the limit is reached. Weekly reset and
+reset-credit expiry lines include the local time and respect the system's
+12/24-hour setting. A passed quota timestamp reads **Reset due**, not a future
+countdown; data refresh still determines whether usage has actually reset.
+
 ## Data sources and the no-model-turn guarantee
 
 - **Claude Code** — reads the `cachedUsageUtilization` object in
@@ -75,7 +82,7 @@ last fetch is older than 15 s.
 Download the RPM from [Releases](https://github.com/IllyaYalovyy/cosmic-ext-applet-ai-quota/releases), then install:
 
 ```sh
-sudo dnf install ./cosmic-ext-applet-ai-quota-0.3.0-1.fc45.x86_64.rpm
+sudo dnf install ./cosmic-ext-applet-ai-quota-0.3.1-1.fc45.x86_64.rpm
 ```
 
 Add **AI Quota** in COSMIC Settings → Desktop → Panel (or Dock). The first

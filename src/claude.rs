@@ -166,7 +166,11 @@ pub fn parse_snapshot(raw: &[u8], now: i64) -> ClaudeSnapshot {
         if !matches!(kind, "session" | "weekly_all" | "weekly_scoped") {
             continue;
         }
-        let Some(percent) = parse_percent(limit.get("percent")) else {
+        let percent = limit
+            .get("percent_precise")
+            .and_then(metadata_percent)
+            .or_else(|| parse_percent(limit.get("percent")));
+        let Some(percent) = percent else {
             return unparseable;
         };
         let resets_at = match limit.get("resets_at") {
@@ -614,6 +618,61 @@ impl ClaudeSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LATEST: &str = include_str!("../tests/fixtures/claude-2.1.340-usage.json");
+
+    #[test]
+    fn latest_precise_usage_overrides_rounded_percentages() {
+        let snapshot = parse_snapshot(LATEST.as_bytes(), 0);
+        assert!(!snapshot.is_error());
+        assert_eq!(snapshot.session.unwrap().percent, 17.3);
+        assert_eq!(snapshot.week.unwrap().percent, 58.2);
+        assert_eq!(snapshot.week_model[0].window.percent, 99.96);
+        assert_eq!(
+            snapshot.week_model[0].window.resets_at,
+            Some(
+                chrono::DateTime::parse_from_rfc3339("2030-01-02T17:40:00+00:00")
+                    .unwrap()
+                    .timestamp_millis()
+            )
+        );
+    }
+
+    #[test]
+    fn invalid_optional_precision_falls_back_to_legacy_percent() {
+        let mut raw: Value = serde_json::from_str(LATEST).unwrap();
+        for invalid in [
+            Value::Null,
+            serde_json::json!("17.3"),
+            serde_json::json!(-0.1),
+            serde_json::json!(100.1),
+            serde_json::json!(true),
+        ] {
+            raw["cachedUsageUtilization"]["utilization"]["limits"][0]["percent_precise"] = invalid;
+            let snapshot = parse_snapshot(&serde_json::to_vec(&raw).unwrap(), 0);
+            assert_eq!(snapshot.session.unwrap().percent, 18.0);
+        }
+        raw["cachedUsageUtilization"]["utilization"]["limits"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("percent_precise");
+        assert_eq!(
+            parse_snapshot(&serde_json::to_vec(&raw).unwrap(), 0)
+                .session
+                .unwrap()
+                .percent,
+            18.0
+        );
+    }
+
+    #[test]
+    fn latest_usage_envelope_still_proves_zero_model_involvement() {
+        let envelope: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/claude-2.1.340-usage-envelope.json"
+        ))
+        .unwrap();
+        assert!(asserts_zero_cost(envelope.as_object().unwrap()));
+    }
 
     const CURRENT: &str = include_str!("../tests/fixtures/claude-2.1.330-usage.json");
 

@@ -552,6 +552,25 @@ impl CodexSource {
 mod tests {
     use super::*;
 
+    #[test]
+    fn latest_codex_limits_and_reset_credits_remain_compatible() {
+        let raw: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/codex-0.175.0-rate-limits.json"
+        ))
+        .unwrap();
+        let snapshot = parse_codex_rate_limits(&raw, 1_893_450_000_000);
+        assert!(!snapshot.is_error());
+        assert_eq!(snapshot.windows.len(), 1);
+        assert_eq!(snapshot.windows[0].percent, 62.0);
+        assert_eq!(snapshot.windows[0].duration_mins, Some(10080.0));
+        assert_eq!(snapshot.windows[0].resets_at, Some(1_893_600_000_000));
+        assert_eq!(snapshot.reset_credits_available, Some(1));
+        assert_eq!(
+            snapshot.details.reset_credit_expires_at,
+            Some(1_893_800_000_000)
+        );
+    }
+
     const CURRENT: &str = include_str!("../tests/fixtures/codex-0.166.0-rate-limits.json");
 
     #[test]

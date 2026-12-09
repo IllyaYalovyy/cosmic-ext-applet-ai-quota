@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 — 2026-12-08
+
+- Validate limits and reset output against current Codex 0.175.0 and Claude Code 2.1.340.
+- Use Claude precise percentages when valid, with compatibility fallback to rounded values.
+- Preserve fractional usage in labels and tooltips without falsely rounding up to a limit hit.
+- Keep local reset and reset-credit expiry times visible in both clock formats; distinguish passed timestamps.
+- Retain a scroll-free normal popup with precision and full reset details.
+
 ## 0.3.0 — 2026-11-21
 
 - Validate live Claude Code 2.1.330 and Codex CLI 0.166.0 usage output without model turns.

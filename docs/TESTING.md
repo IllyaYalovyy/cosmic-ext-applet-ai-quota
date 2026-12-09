@@ -120,3 +120,23 @@ mapping and the distinction between weekly consumption shares and model quota
 percentages. The enriched six-window renderer/layout test includes all new
 metadata and must fit a normal 720 px content area without scrolling. Live
 compositor interaction is separate from offscreen rendering.
+
+## Latest limits/reset validation (2026-12-08)
+
+Installed Codex 0.175.0 and Claude Code 2.1.340 matched the latest official
+GitHub releases. Live `account/rateLimits/read` and `/usage` probes succeeded.
+Claude's envelope reported zero turns, API duration, cost, input/output/cache
+tokens and an empty modelUsage map. The sanitized envelope fixture exercises
+the existing fail-closed tripwire. No model turns or quota-reset methods ran.
+
+The current Claude fixture includes `percent_precise`; synthetic boundary data
+tests that a coarse 100 with precise 99.96 stays below the limit. Absent or
+malformed precision falls back to valid coarse usage. The current Codex fixture
+checks Unix-second reset and credit-expiry conversion, which remains compatible.
+Fixtures omit account and credit identifiers and use synthetic values/dates.
+
+Model tests retain local 12/24-hour times for weekly resets and credit expiry,
+and distinguish elapsed timestamps from future countdowns. The renderer saves
+`popup-current-12h` and `popup-current-24h`; the enriched six-window layouts must
+fit a 720 px content area without scrolling. Live Wayland input is not exercised
+by these offscreen checks.

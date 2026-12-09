@@ -547,7 +547,7 @@ impl Window {
                 )
                 .push(
                     widget::text::body(section.percent_text.clone())
-                        .width(Length::Fixed(42.0))
+                        .width(Length::Fixed(52.0))
                         .align_x(Horizontal::Right),
                 );
             let mut block = widget::Column::new()
@@ -846,6 +846,19 @@ mod tests {
         snapshot
     }
 
+    fn current_cli_snapshot(now: i64) -> Snapshot {
+        let mut snapshot = enriched_snapshot(now);
+        let latest = crate::claude::parse_snapshot(
+            include_bytes!("../tests/fixtures/claude-2.1.340-usage.json"),
+            now,
+        );
+        snapshot.claude.session.as_mut().unwrap().percent = latest.session.unwrap().percent;
+        snapshot.claude.week.as_mut().unwrap().percent = latest.week.unwrap().percent;
+        snapshot.claude.week_model[0].window.percent = latest.week_model[0].window.percent;
+        snapshot.claude.details.weekly_shares = latest.details.weekly_shares;
+        snapshot
+    }
+
     fn sample_window(snapshot: Option<Snapshot>) -> Window {
         let settings = Settings::default();
         let refresh_disabled = Arc::new(AtomicBool::new(false));
@@ -962,6 +975,17 @@ mod tests {
         let node = layout_at_height(window.usage_view(), body_width(), 720.0);
         assert!(node.children()[0].size().height <= node.size().height);
         assert!(node.size().height < 720.0, "{:?}", node.size());
+    }
+
+    #[test]
+    fn current_cli_details_fit_without_scroll_in_both_clock_formats() {
+        let mut window = sample_window(Some(current_cli_snapshot(now_ms())));
+        for clock24 in [false, true] {
+            window.clock24 = clock24;
+            let node = layout_at_height(window.usage_view(), body_width(), 720.0);
+            assert!(node.children()[0].size().height <= node.size().height);
+            assert!(node.size().height < 720.0);
+        }
     }
 
     #[test]
@@ -1167,6 +1191,19 @@ mod tests {
             POPUP_WIDTH,
             &dir.join("popup-provider-details.pam"),
         );
+        let mut latest = sample_window(Some(current_cli_snapshot(now)));
+        for clock24 in [false, true] {
+            latest.clock24 = clock24;
+            render(
+                padded_control(latest.usage_view()).into(),
+                POPUP_WIDTH,
+                &dir.join(if clock24 {
+                    "popup-current-24h.pam"
+                } else {
+                    "popup-current-12h.pam"
+                }),
+            );
+        }
         let mut settings = sample_window(Some(sample_snapshot(now)));
         settings.settings_open = true;
         settings.settings.refresh_path_disabled = true;

@@ -55,7 +55,15 @@ impl Default for Options {
 // ---------------------------------------------------------------------------
 
 pub fn format_percent(p: f64) -> String {
-    format!("{}%", p.round() as i64)
+    if p > 0.0 && p < 0.1 {
+        "<0.1%".to_owned()
+    } else if p > 99.9 && p < 100.0 {
+        ">99.9%".to_owned()
+    } else if p.fract() == 0.0 {
+        format!("{p:.0}%")
+    } else {
+        format!("{p:.1}%")
+    }
 }
 
 /// §4.3 countdown: "2 h 15 m", "12 m", "1 h"; under a minute is "<1 min".
@@ -88,15 +96,26 @@ fn format_clock(time: &DateTime<Local>, clock24: bool) -> String {
 }
 
 /// §4.3 reset row: relative + absolute together within 24 h ("Resets in
-/// 2 h 15 m (17:00)"); beyond 24 h the countdown is noise, so date only
-/// ("Resets Tue, Jul 28"). Exactly 24 h away still counts down.
+/// 2 h 15 m (17:00)"); beyond 24 h retain the date and local clock.
+/// Exactly 24 h away still counts down; passed timestamps never count down.
 pub fn format_reset_row(resets_at: i64, now: i64, clock24: bool) -> String {
-    let remaining = resets_at - now;
+    let remaining = resets_at.saturating_sub(now);
     let Some(reset) = local(resets_at) else {
         return format!("Resets in {}", format_countdown(remaining));
     };
+    if remaining <= 0 {
+        return format!(
+            "Reset due · {}, {}",
+            reset.format("%a, %b %-d"),
+            format_clock(&reset, clock24)
+        );
+    }
     if remaining > DAY_MS {
-        return format!("Resets {}", reset.format("%a, %b %-d"));
+        return format!(
+            "Resets {}, {}",
+            reset.format("%a, %b %-d"),
+            format_clock(&reset, clock24)
+        );
     }
     format!(
         "Resets in {} ({})",
@@ -294,7 +313,7 @@ fn claude_item(snapshot: Option<&ClaudeSnapshot>, now: i64, opts: &Options) -> P
     let accessible_name = if stale {
         format!(
             "Claude usage: {} percent used, data is {} old",
-            constraint.percent.round() as i64,
+            format_percent(constraint.percent).trim_end_matches('%'),
             format_age(now - snapshot.fetched_at)
         )
     } else if state == State::LimitHit {
@@ -305,7 +324,7 @@ fn claude_item(snapshot: Option<&ClaudeSnapshot>, now: i64, opts: &Options) -> P
     } else {
         format!(
             "Claude usage: {} percent used{}",
-            constraint.percent.round() as i64,
+            format_percent(constraint.percent).trim_end_matches('%'),
             reset_clause(constraint.resetsat(), now, opts.clock24)
         )
     };
@@ -348,7 +367,7 @@ fn codex_item(snapshot: Option<&CodexSnapshot>, now: i64, opts: &Options) -> Pro
     let accessible_name = if stale {
         format!(
             "Codex usage: {} percent used, data is {} old",
-            constraint.percent.round() as i64,
+            format_percent(constraint.percent).trim_end_matches('%'),
             format_age(now - snapshot.fetched_at)
         )
     } else if state == State::LimitHit {
@@ -365,7 +384,7 @@ fn codex_item(snapshot: Option<&CodexSnapshot>, now: i64, opts: &Options) -> Pro
     } else {
         format!(
             "Codex usage: {} percent used{}",
-            constraint.percent.round() as i64,
+            format_percent(constraint.percent).trim_end_matches('%'),
             reset_clause(constraint.resets_at, now, opts.clock24)
         )
     };
@@ -557,19 +576,30 @@ fn codex_sections(snapshot: &CodexSnapshot, now: i64, opts: &Options) -> Vec<Sec
     sections
 }
 
-fn codex_reset_credit_text(snapshot: &CodexSnapshot) -> Option<String> {
+fn codex_reset_credit_text(snapshot: &CodexSnapshot, now: i64, clock24: bool) -> Option<String> {
     let count = snapshot.reset_credits_available.filter(|n| *n > 0)?;
     let mut text = format!(
-        "{count} rate-limit {} available",
-        if count == 1 { "reset" } else { "resets" }
+        "{count} {} {}",
+        if count == 1 { "reset" } else { "resets" },
+        if snapshot
+            .details
+            .reset_credit_expires_at
+            .is_some_and(|at| at <= now)
+        {
+            "reported"
+        } else {
+            "available"
+        }
     );
     if let Some(at) = snapshot.details.reset_credit_expires_at
         && let Some(date) = Local.timestamp_millis_opt(at).single()
     {
         text.push_str(&format!(
-            " · {}expires {}",
-            if count > 1 { "next " } else { "" },
-            date.format("%b %-d")
+            " · {}{} {}, {}",
+            if count > 1 && at > now { "next " } else { "" },
+            if at > now { "expires" } else { "expired" },
+            date.format("%b %-d"),
+            format_clock(&date, clock24)
         ));
     }
     Some(text)
@@ -776,7 +806,7 @@ pub fn menu_model(snapshot: Option<&Snapshot>, now: i64, opts: &Options) -> Menu
                     notes.push("Spending limit reached".to_owned());
                 }
                 notes.extend(codex_account_text(c));
-                notes.extend(codex_reset_credit_text(c));
+                notes.extend(codex_reset_credit_text(c, now, opts.clock24));
                 (!notes.is_empty()).then(|| notes.join("\n"))
             }),
         },
@@ -897,10 +927,73 @@ mod tests {
             Some("Weekly usage share: Claude Code 70% · Chats 20% · Cowork 10%\nExtra usage: off")
         );
         let note = menu.groups[1].note.as_ref().unwrap();
-        assert!(note.starts_with(
-            "Plan: Pro Lite · Credits: 12.50\n1 rate-limit reset available · expires "
-        ));
+        assert!(note.starts_with("Plan: Pro Lite · Credits: 12.50\n1 reset available · expires "));
         assert_eq!(note.lines().count(), 2);
+    }
+
+    #[test]
+    fn precise_percentages_do_not_claim_a_limit_hit_early() {
+        for (percent, expected) in [
+            (0.0, "0%"),
+            (0.01, "<0.1%"),
+            (17.3, "17.3%"),
+            (99.96, ">99.9%"),
+            (100.0, "100%"),
+        ] {
+            assert_eq!(format_percent(percent), expected);
+        }
+        let now = 1_893_450_000_000;
+        let mut snap = snapshot(now);
+        snap.claude = crate::claude::parse_snapshot(
+            include_bytes!("../tests/fixtures/claude-2.1.340-usage.json"),
+            now,
+        );
+        let indicator = indicator_model(Some(&snap), now, &Options::default());
+        assert_eq!(indicator.items[0].state, State::Critical);
+        assert!(
+            indicator.items[0]
+                .accessible_name
+                .contains(">99.9 percent used")
+        );
+        assert_eq!(
+            menu_model(Some(&snap), now, &Options::default()).groups[0].sections[2].percent_text,
+            ">99.9%"
+        );
+        snap.claude.week_model[0].window.percent = 100.0;
+        assert_eq!(
+            indicator_model(Some(&snap), now, &Options::default()).items[0].state,
+            State::LimitHit
+        );
+    }
+
+    #[test]
+    fn weekly_resets_and_credit_expiries_keep_the_selected_local_clock() {
+        let now = 1_893_450_000_000;
+        let at = now + 3 * DAY_MS + 40 * MINUTE_MS;
+        let date = local(at).unwrap();
+        let mut snap = snapshot(now);
+        snap.codex.details.reset_credit_expires_at = Some(at);
+        for clock24 in [false, true] {
+            let clock = format_clock(&date, clock24);
+            assert_eq!(
+                format_reset_row(at, now, clock24),
+                format!("Resets {}, {clock}", date.format("%a, %b %-d"))
+            );
+            assert_eq!(
+                codex_reset_credit_text(&snap.codex, now, clock24).unwrap(),
+                format!(
+                    "2 resets available · next expires {}, {clock}",
+                    date.format("%b %-d")
+                )
+            );
+            assert_eq!(
+                format_reset_row(at, at + 1, clock24),
+                format!("Reset due · {}, {clock}", date.format("%a, %b %-d"))
+            );
+            let expired = codex_reset_credit_text(&snap.codex, at + 1, clock24).unwrap();
+            assert!(expired.starts_with("2 resets reported · expired "));
+            assert!(expired.ends_with(&clock));
+        }
     }
 
     #[test]
@@ -911,7 +1004,7 @@ mod tests {
         assert_eq!(format_countdown(2 * HOUR_MS + 15 * MINUTE_MS), "2 h 15 m");
         assert_eq!(format_age(25 * MINUTE_MS), "25 min");
         assert_eq!(format_age(HOUR_MS + 5 * MINUTE_MS), "1 h 5 min");
-        assert_eq!(format_percent(66.5), "67%");
+        assert_eq!(format_percent(66.5), "66.5%");
     }
 
     #[test]
@@ -929,7 +1022,8 @@ mod tests {
             beyond.starts_with("Resets ") && !beyond.contains("in "),
             "{beyond}"
         );
-        assert_eq!(beyond.matches(", ").count(), 1);
+        assert_eq!(beyond.matches(", ").count(), 2);
+        assert!(beyond.ends_with(&format_clock(&local(now + DAY_MS + 1).unwrap(), true)));
     }
 
     #[test]
@@ -1095,7 +1189,7 @@ mod tests {
         assert!(claude.sections.iter().all(|s| s.bucket_title.is_none()));
 
         let codex = &menu.groups[1];
-        assert_eq!(codex.note.as_deref(), Some("2 rate-limit resets available"));
+        assert_eq!(codex.note.as_deref(), Some("2 resets available"));
         let rows: Vec<(Option<&str>, &str, &str)> = codex
             .sections
             .iter()
@@ -1187,10 +1281,7 @@ mod tests {
         snap.codex.windows[0].percent = 100.0;
         snap.codex.windows[0].reached_type = Some("rate_limit_reached".into());
         let menu = menu_model(Some(&snap), now, &opts);
-        assert_eq!(
-            menu.groups[1].note.as_deref(),
-            Some("2 rate-limit resets available")
-        );
+        assert_eq!(menu.groups[1].note.as_deref(), Some("2 resets available"));
         assert_eq!(menu.groups[1].sections[0].percent_text, "100%");
         assert!(menu.groups[1].sections[0].reset_text.is_some());
 
@@ -1198,13 +1289,10 @@ mod tests {
         let menu = menu_model(Some(&snap), now, &opts);
         assert_eq!(
             menu.groups[1].note.as_deref(),
-            Some("Included usage: workspace credits depleted\n2 rate-limit resets available")
+            Some("Included usage: workspace credits depleted\n2 resets available")
         );
         let stale = menu_model(Some(&snap), now + opts.stale_after_ms + 1, &opts);
-        assert_eq!(
-            stale.groups[1].note.as_deref(),
-            Some("2 rate-limit resets available")
-        );
+        assert_eq!(stale.groups[1].note.as_deref(), Some("2 resets available"));
     }
 
     #[test]
