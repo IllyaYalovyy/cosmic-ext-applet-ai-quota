@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 — 2026-12-13
+
+- Add a screenshot of the Claude and Codex usage popup to the README.
+
 ## 0.3.1 — 2026-12-08
 
 - Validate limits and reset output against current Codex 0.175.0 and Claude Code 2.1.340.

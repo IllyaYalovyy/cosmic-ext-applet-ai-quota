@@ -7,6 +7,10 @@ limits — without ever starting a model turn to check.
 This is a third-party applet. It is not official COSMIC software and is not
 endorsed by System76. COSMIC™ is a trademark of System76, Inc.
 
+## Screenshot
+
+![AI Quota popup showing Claude and Codex usage limits and reset times](docs/screenshots/usage-popup.png)
+
 ## What it shows
 
 - Two compact symbol-and-meter pairs in the panel: an original warm bloom
